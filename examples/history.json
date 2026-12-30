@@ -1,0 +1,121 @@
+[
+  {
+    "id": "init",
+    "author": "Maya Chen",
+    "date": "2025-03-03T10:00:00Z",
+    "message": "Create shop package\n\nInitial layout for the checkout service.",
+    "files": {
+      "shop/__init__.py": "",
+      "README.md": "# Shop\n"
+    }
+  },
+  {
+    "id": "add",
+    "author": "Maya Chen",
+    "date": "2025-03-04T09:30:00Z",
+    "message": "Add shipping rate lookup\n\nCheckout needs a shipping quote before showing the payment page. See SHOP-101.",
+    "files": {
+      "shop/rates.py": "\"\"\"Client for the shipping-rate service.\"\"\"\n\nimport json\nimport time\nfrom urllib.request import urlopen\n\nTIMEOUT_SECONDS = 5\n\n\ndef get_shipping_rate(order_id, currency=\"USD\"):\n    url = f\"https://shipping.internal/rates/{order_id}\"\n    with urlopen(url, timeout=TIMEOUT_SECONDS) as response:\n        payload = json.load(response)\n    return payload[\"rates\"][currency]\n\n\ndef normalize_currency(currency):\n    return currency.strip().upper()\n",
+      "tests/test_shipping.py": "# Tests for shipping rate lookup.\n"
+    }
+  },
+  {
+    "id": "unrelated",
+    "author": "Luis Ortega",
+    "date": "2025-04-10T12:00:00Z",
+    "message": "Accept lower-case codes without surrounding whitespace changes",
+    "files": {},
+    "replace": [
+      {
+        "path": "shop/rates.py",
+        "old": "    return currency.strip().upper()",
+        "new": "    return (currency or \"USD\").strip().upper()"
+      }
+    ]
+  },
+  {
+    "id": "timeout",
+    "author": "Luis Ortega",
+    "date": "2025-06-18T15:20:00Z",
+    "message": "Increase shipping timeout to 30 seconds\n\nThe carrier's rate API takes up to 22 seconds during warehouse cutoffs.\nA 5-second timeout caused checkout failures every afternoon.\n\nFixes #42.",
+    "files": {
+      "tests/test_shipping.py": "# Tests for shipping rate lookup.\nEXPECTED_TIMEOUT = 30\n",
+      "config/shipping.ini": "[shipping]\ntimeout_seconds = 30\n"
+    },
+    "replace": [
+      {
+        "path": "shop/rates.py",
+        "old": "TIMEOUT_SECONDS = 5",
+        "new": "TIMEOUT_SECONDS = 30"
+      }
+    ]
+  },
+  {
+    "id": "retry",
+    "author": "Maya Chen",
+    "date": "2025-09-02T11:00:00Z",
+    "message": "Retry shipping requests with exponential backoff\n\nTransient timeouts should recover without showing an error to the customer.\nRelated to #57.",
+    "files": {
+      "tests/test_shipping.py": "# Tests for shipping rate lookup.\nEXPECTED_TIMEOUT = 30\nEXPECTED_ATTEMPTS = 3\n"
+    },
+    "replace": [
+      {
+        "path": "shop/rates.py",
+        "old": "def get_shipping_rate(order_id, currency=\"USD\"):\n    url = f\"https://shipping.internal/rates/{order_id}\"\n    with urlopen(url, timeout=TIMEOUT_SECONDS) as response:\n        payload = json.load(response)\n    return payload[\"rates\"][currency]\n",
+        "new": "def get_shipping_rate(order_id, currency=\"USD\"):\n    url = f\"https://shipping.internal/rates/{order_id}\"\n    for attempt in range(3):\n        try:\n            with urlopen(url, timeout=TIMEOUT_SECONDS) as response:\n                payload = json.load(response)\n            return payload[\"rates\"][currency]\n        except TimeoutError:\n            if attempt == 2:\n                raise\n            time.sleep(2 ** attempt)\n"
+      }
+    ]
+  },
+  {
+    "id": "revert",
+    "author": "Priya Nair",
+    "date": "2025-09-03T08:15:00Z",
+    "revert": "retry",
+    "message": "Revert \"Retry shipping requests with exponential backoff\"\n\n{REVERT}\n\nThree consecutive 30-second attempts held checkout requests open for 90 seconds.\nFixes #60."
+  },
+  {
+    "id": "move",
+    "author": "Priya Nair",
+    "date": "2025-11-20T13:00:00Z",
+    "message": "Rename rates module to shipping\n\nThe old name was confused with currency exchange rates.",
+    "rename": [
+      "shop/rates.py",
+      "shop/shipping.py"
+    ]
+  },
+  {
+    "id": "restore",
+    "author": "Maya Chen",
+    "date": "2026-02-12T10:45:00Z",
+    "message": "Restore retries within a shared deadline\n\nThe carrier now supports idempotent rate requests. All attempts share one\n30-second deadline so checkout cannot wait for 90 seconds.\nCloses #73, #81. Supersedes GH-66.",
+    "files": {
+      "shop/shipping.py": "\"\"\"Client for the shipping-rate service.\"\"\"\n\nimport json\nimport time\nfrom urllib.request import urlopen\n\nTIMEOUT_SECONDS = 30\n\n\ndef get_shipping_rate(order_id, currency=\"USD\"):\n    url = f\"https://shipping.internal/rates/{order_id}\"\n    deadline = time.monotonic() + TIMEOUT_SECONDS\n    for attempt in range(3):\n        try:\n            remaining = max(0.1, deadline - time.monotonic())\n            with urlopen(url, timeout=remaining) as response:\n                payload = json.load(response)\n            return payload[\"rates\"][currency]\n        except TimeoutError:\n            if attempt == 2:\n                raise\n            time.sleep(2 ** attempt)\n\n\ndef normalize_currency(currency):\n    return (currency or \"USD\").strip().upper()\n",
+      "config/shipping.ini": "[shipping]\ntimeout_seconds = 30\nmax_attempts = 3\n",
+      "tests/test_shipping.py": "# Tests for shipping rate lookup.\nMAX_WAIT = 30\n"
+    }
+  },
+  {
+    "id": "fallback",
+    "author": "Priya Nair",
+    "date": "2026-12-15T16:30:00Z",
+    "message": "Cache rates and fall back to USD for legacy carriers\n\nSome legacy carrier responses omit regional currencies.\nThe cache reduces carrier calls during checkout refreshes.\nImplements SHOP-188. See https://example.com/engineering/shipping-cache.\nPrevious cache design: https://github.com/acme/shop/pull/88.",
+    "files": {
+      "shop/shipping.py": "\"\"\"Client for the shipping-rate service.\"\"\"\n\nimport json\nimport time\nfrom urllib.request import urlopen\n\nfrom shop.cache import cache_get, cache_put\n\nTIMEOUT_SECONDS = 30\n\n\ndef get_shipping_rate(order_id, currency=\"USD\"):\n    cached = cache_get(order_id, currency)\n    if cached is not None:\n        return cached\n    url = f\"https://shipping.internal/rates/{order_id}\"\n    deadline = time.monotonic() + TIMEOUT_SECONDS\n    for attempt in range(3):\n        try:\n            remaining = max(0.1, deadline - time.monotonic())\n            with urlopen(url, timeout=remaining) as response:\n                payload = json.load(response)\n            # HACK: legacy carriers omit regional currencies (#94).\n            # TODO: remove the USD fallback after migration to carrier API v3.\n            rates = payload[\"rates\"]\n            rate = rates.get(currency, rates.get(\"USD\") )\n            cache_put(order_id, currency, rate)\n            return rate\n        except TimeoutError:\n            if attempt == 2:\n                raise\n            time.sleep(2 ** attempt)\n\n\ndef normalize_currency(currency):\n    return (currency or \"USD\").strip().upper()\n",
+      "shop/cache.py": "\"\"\"Process-local cache for shipping rates.\"\"\"\n\n_CACHE = {}\n\n\ndef cache_get(order_id, currency):\n    return _CACHE.get((order_id, currency))\n\n\ndef cache_put(order_id, currency, rate):\n    _CACHE[(order_id, currency)] = rate\n",
+      "tests/test_shipping.py": "# Tests for shipping rate lookup.\nMAX_WAIT = 30\nFALLBACK_CURRENCY = 'USD'\n"
+    }
+  },
+  {
+    "id": "format",
+    "author": "Luis Ortega",
+    "date": "2026-12-20T10:00:00Z",
+    "message": "Format shipping module",
+    "replace": [
+      {
+        "path": "shop/shipping.py",
+        "old": "rate = rates.get(currency, rates.get(\"USD\") )",
+        "new": "rate = rates.get(currency, rates.get(\"USD\"))"
+      }
+    ]
+  }
+]
