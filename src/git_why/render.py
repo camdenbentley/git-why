@@ -146,26 +146,29 @@ def markdown(d: dict, order: str = "newest", prompt: bool = False) -> str:
             rows.append([r["key"], r["kind"].replace("_", " "), r["relation"], ", ".join(sources), link])
         add("## Issues, pull requests and links\n\n" + table(["Reference", "Type", "Relation", "Sources", "URL"], rows))
 
-    if d["github"]:
-        add("## GitHub details")
-        for g in d["github"]:
-            details = [f'### {clean(g["key"])} — {clean(g["title"])}', ""]
-            meta = f'{g["kind"].replace("_", " ")} · {clean(g["state"])}'
-            if g.get("state_reason"):
-                meta += f' ({clean(g["state_reason"])})'
-            if g.get("author"):
-                meta += f' · {clean(g["author"])}'
-            if g.get("labels"):
-                meta += " · labels: " + ", ".join(clean(x) for x in g["labels"])
-            details.append(meta)
-            if g.get("url"):
-                details.append(clean(g["url"]))
-            details.append("")
-            details.append(fence(g["body"]) if g["body"] else "_No description._")
-            for comment in g.get("comments", []):
-                details.append(f'\nComment by {clean(comment["author"])} on {date(comment.get("created_at"))}:\n')
-                details.append(fence(comment["body"]))
-            add("\n".join(details))
+    for field_name, heading in (("github", "GitHub details"), ("discussions", "Offline discussions")):
+        if d.get(field_name):
+            add(f"## {heading}")
+            for g in d[field_name]:
+                details = [f'### {clean(g["key"])} — {clean(g["title"])}', ""]
+                meta = f'{g["kind"].replace("_", " ")} · {clean(g["state"])}'
+                if g.get("state_reason"):
+                    meta += f' ({clean(g["state_reason"])})'
+                if g.get("author"):
+                    meta += f' · {clean(g["author"])}'
+                if g.get("labels"):
+                    meta += " · labels: " + ", ".join(clean(x) for x in g["labels"])
+                details.append(meta)
+                if g.get("url"):
+                    details.append(clean(g["url"]))
+                if g.get("matched_commits"):
+                    details.append("Relevant commits: " + ", ".join(s[:8] for s in g["matched_commits"]))
+                details.append("")
+                details.append(fence(g["body"]) if g["body"] else "_No description._")
+                for comment in g.get("comments", []):
+                    details.append(f'\nComment by {clean(comment["author"])} on {date(comment.get("created_at"))}:\n')
+                    details.append(fence(comment["body"]))
+                add("\n".join(details))
 
     if d["markers"]:
         add("## Unresolved comments\n\n" + table(
@@ -445,7 +448,7 @@ def render(
         if len(d["code"]) > 30:
             d["code"] = d["code"][:30]
             d["warnings"].append("Current code was shortened to fit the budget.")
-        for g in d["github"]:
+        for g in d["github"] + d.get("discussions", []):
             g["body"] = shorten(g["body"], 1200)
             g["comments"] = [
                 {**comment, "body": shorten(comment["body"], 500)}
@@ -509,7 +512,9 @@ def render(
             d["churn"]["by_month"] = []
             for r in d["references"]:
                 r["commits"] = r["commits"][:2]
-            for g in d["github"]:
+            if "discussions" in d:
+                d["discussions"] = d["discussions"][:count]
+            for g in d["github"] + d.get("discussions", []):
                 g["body"] = shorten(g["body"], 180 * max(count, 1))
                 g["comments"] = []
         return action
@@ -528,6 +533,8 @@ def render(
     def clear_sections():
         for key in ("code", "references", "events", "markers", "cochanged", "renames", "github", "commits"):
             d[key] = []
+        if "discussions" in d:
+            d["discussions"] = []
         d["blame"]["lines"] = []
         d["blame"]["authors"] = []
         d["churn"]["authors"] = []

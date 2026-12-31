@@ -217,6 +217,49 @@ git-why recognizes:
 
 Local issue numbers link to the GitHub repository of `origin`, or to another GitHub remote. `--github-repo OWNER/REPO` overrides this.
 
+### Offline discussions
+
+Use `--discussions FILE` to include locally stored issues, tickets, comments, or decision records without making network requests:
+
+```sh
+git-why -C /tmp/git-why-demo shop/shipping.py --discussions examples/discussions.json
+```
+
+The [example archive](examples/discussions.json) has this structure:
+
+```json
+{
+  "schema_version": 1,
+  "discussions": [
+    {
+      "repo": "acme/shop",
+      "number": 42,
+      "title": "Checkout fails during warehouse cutoff",
+      "state": "closed",
+      "body": "Shipping requests time out before the carrier responds.",
+      "comments": [
+        {"author": "Luis Ortega", "body": "Increasing the timeout resolved the failures."}
+      ]
+    },
+    {
+      "ticket": "SHOP-101",
+      "title": "Show shipping rates before payment"
+    }
+  ]
+}
+```
+
+Each entry matches a referenced `number`, `ticket`, or exact `url`. Omit `repo` on a numbered entry to match the local repository. You can also attach a decision record directly with `"commits": ["4618d1bb"]`, using commit hashes of at least seven characters. Only discussions matching the selected code are included. Repeat `--discussions` to load several files. Archive and output paths are relative to the shell's current directory, even when `-C` is used.
+
+To keep GitHub discussions for later offline use:
+
+```sh
+git-why src/client.py --github --github-comments --save-discussions discussions.json
+git-why src/client.py --discussions discussions.json
+```
+
+Saving merges new discussions into an existing archive and preserves entries concerning other files. If both `--discussions` and `--github` are given, archived discussions are used first and only unmatched references are fetched. A previously saved JSON dossier can also be passed to `--discussions`. Review archives before committing or sharing them, because they can contain private discussion content.
+
 ### Output budget
 
 `--max-chars N` limits the entire output, including formatting and the final newline. JSON remains valid when reduced. Prompts default to 24,000 characters; Markdown and JSON are unlimited by default. Set `--max-chars 0` to disable the limit.
@@ -253,6 +296,8 @@ If the network is unavailable, a reference is missing, or GitHub rate-limits req
 | `--github-repo OWNER/REPO` | Set the GitHub repository used for references. | Detected from remotes |
 | `--github-limit N` | Maximum number of GitHub references to fetch. | 20 |
 | `--github-comments` | Also fetch up to 30 conversation comments per GitHub reference; requires `--github`. | Off |
+| `--discussions FILE` | Read offline discussions from a JSON archive or saved JSON dossier. Repeatable. | None |
+| `--save-discussions FILE` | Save and merge discussions into a local JSON archive. | None |
 | `--list-symbols` | List symbols in the file and exit. | Off |
 | `-q, --quiet` | Hide warnings on standard error; they remain in the dossier. | Off |
 | `--version` | Show the version. | — |

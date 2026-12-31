@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "git-why"
-version = "0.1.0"
+version = "0.2.0"
 description = "Recover why code looks the way it does from local Git history."
 readme = "README.md"
 license = { text = "MIT" }

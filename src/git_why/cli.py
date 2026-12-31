@@ -10,6 +10,7 @@ from typing import List, Optional
 
 from . import __version__
 from .analyze import analyze, symbols_for
+from . import discussions
 from .github import enrich
 from .gitio import WhyError
 from .render import render
@@ -42,10 +43,35 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--github-repo", metavar="OWNER/REPO", help="GitHub repository for local references; overrides remote detection")
     p.add_argument("--github-limit", type=int, default=20, metavar="N", help="maximum GitHub references to fetch (default: 20)")
     p.add_argument("--github-comments", action="store_true", help="also fetch conversation comments; requires --github")
+    p.add_argument("--discussions", action="append", default=[], metavar="FILE",
+                   help="read issue discussions from a local JSON archive or saved JSON dossier (repeatable)")
+    p.add_argument("--save-discussions", metavar="FILE",
+                   help="save and merge discussions into a local JSON archive for offline reuse")
     p.add_argument("--list-symbols", action="store_true", help="list symbols detected in the file and exit")
     p.add_argument("-q", "--quiet", action="store_true", help="suppress warnings on stderr (warnings remain in the dossier)")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return p
+
+
+def same_path(a: Path, b: Path) -> bool:
+    return a.resolve() == b.resolve() or (a.exists() and b.exists() and a.samefile(b))
+
+
+def check_archive_paths(args) -> None:
+    destination = Path(args.save_discussions).expanduser()
+    raw_target = args.target.split("::", 1)[0]
+    candidates = [args.target, raw_target]
+    if ":" in raw_target:
+        candidates.append(raw_target.rsplit(":", 1)[0])
+    base = Path(args.directory).expanduser() if args.directory else Path.cwd()
+    for candidate in candidates:
+        source = Path(candidate).expanduser()
+        if not source.is_absolute():
+            source = base / source
+        if same_path(destination, source):
+            raise WhyError("Discussion archive would overwrite the target source file.")
+    if destination.exists() or destination.is_symlink():
+        discussions.load(args.save_discussions, archive_only=True)
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -53,6 +79,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(argv)
     if args.github_comments and not args.github:
         parser.error("--github-comments requires --github")
+    if args.save_discussions and not (args.github or args.discussions):
+        parser.error("--save-discussions requires --github or --discussions")
     if args.max_cochanged < 0:
         parser.error("--max-cochanged must be zero or greater")
     try:
@@ -71,6 +99,17 @@ def main(argv: Optional[List[str]] = None) -> int:
                 from .render import MIN_CHARS
                 if args.max_chars != 0 and args.max_chars < MIN_CHARS:
                     raise WhyError(f"--max-chars must be 0 (unlimited) or at least {MIN_CHARS}.")
+            archived = []
+            archive_warnings = []
+            if args.discussions:
+                groups = []
+                for path in args.discussions:
+                    entries, notes = discussions.load(path)
+                    groups.append(entries)
+                    archive_warnings.extend(notes)
+                archived = discussions.merge(groups)
+            if args.save_discussions:
+                check_archive_paths(args)
             dossier = analyze(
                 args.target,
                 directory=args.directory,
@@ -84,8 +123,17 @@ def main(argv: Optional[List[str]] = None) -> int:
                 max_cochange_files=args.max_cochange_files,
                 github_repo=args.github_repo,
             )
+            covered = []
+            if args.discussions:
+                dossier["warnings"].extend(archive_warnings)
+                covered = discussions.apply(dossier, archived)
             if args.github:
-                enrich(dossier, limit=args.github_limit, comments=args.github_comments)
+                if covered:
+                    enrich(dossier, limit=args.github_limit, comments=args.github_comments, skip=covered)
+                else:
+                    enrich(dossier, limit=args.github_limit, comments=args.github_comments)
+            if args.save_discussions:
+                discussions.save(args.save_discussions, dossier)
             text = render(
                 dossier,
                 format=args.format,
@@ -99,6 +147,9 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         if args.output and args.output != "-":
             output_path = Path(args.output).expanduser()
+            for path in [*args.discussions, *([args.save_discussions] if args.save_discussions else [])]:
+                if same_path(output_path, Path(path).expanduser()):
+                    raise WhyError("Output file would overwrite a discussion archive.")
             # Avoid accidentally overwriting the source file being investigated.
             raw_target = args.target.split("::", 1)[0]
             candidates = [args.target, raw_target]

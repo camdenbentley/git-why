@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "discussions": [
+    {
+      "repo": "acme/shop",
+      "number": 42,
+      "kind": "issue",
+      "title": "Checkout fails during afternoon warehouse cutoff",
+      "state": "closed",
+      "author": "Maya Chen",
+      "body": "Shipping requests time out before the carrier responds.",
+      "comments": [
+        {
+          "author": "Luis Ortega",
+          "created_at": "2025-06-18T10:00:00Z",
+          "body": "Increasing the timeout to 30 seconds resolved the checkout failures."
+        }
+      ]
+    },
+    {
+      "ticket": "SHOP-101",
+      "title": "Show shipping rates before payment",
+      "state": "closed",
+      "body": "Customers need to see the shipping cost before entering payment details."
+    }
+  ]
+}

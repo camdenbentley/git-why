@@ -1,6 +1,6 @@
 """Collect evidence from Git history about why code looks the way it does."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 from .analyze import analyze
 from .gitio import WhyError

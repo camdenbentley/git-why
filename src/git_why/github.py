@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import os
 import socket
-from typing import Callable, Optional
+from typing import Callable, List, Optional
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from . import __version__
 from .gitio import WhyError
 from .refs import validate_repo
 
@@ -30,7 +31,7 @@ class GitHubStop(Exception):
 
 
 def enrich(dossier: dict, limit: int = 20, comments: bool = False, timeout: float = 10.0,
-           opener: Optional[Callable] = None) -> dict:
+           opener: Optional[Callable] = None, skip: Optional[List[int]] = None) -> dict:
     """Fetch referenced GitHub issues and pull requests, recording failures as warnings."""
     if limit < 1:
         raise WhyError("--github-limit must be at least 1.")
@@ -40,7 +41,7 @@ def enrich(dossier: dict, limit: int = 20, comments: bool = False, timeout: floa
     def get(path: str):
         headers = {
             "Accept": "application/vnd.github+json",
-            "User-Agent": "git-why/0.1.0",
+            "User-Agent": f"git-why/{__version__}",
             "X-GitHub-Api-Version": "2022-11-28",
         }
         if token:
@@ -70,7 +71,8 @@ def enrich(dossier: dict, limit: int = 20, comments: bool = False, timeout: floa
         except (ValueError, UnicodeError):
             raise WhyError("GitHub returned an invalid response") from None
 
-    refs = list(dossier["references"])
+    skipped = set(skip or [])
+    refs = [r for i, r in enumerate(dossier["references"]) if i not in skipped]
     scores = {c["sha"]: c["score"] for c in dossier["commits"]}
     refs.sort(key=lambda r: -max([scores.get(s, 0) for s in r["commits"]] or [0]))
     selected = []
